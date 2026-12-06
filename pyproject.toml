@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "findstorage"
-version = "0.1.0"
-description = "Find cloud object storage URLs in landing pages and redirect responses"
+version = "0.2.0"
+description = "Find cloud object storage URLs and verified same-site storage hosts"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["tldextract>=5.4,<6"]
 
 [project.optional-dependencies]
 headless = ["playwright>=1.40"]

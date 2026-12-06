@@ -44,6 +44,8 @@ def _print_result(result) -> None:
         print(f"  visited [{status}] {visit['url']}")
     for match in result.matches:
         print(f"  {match.provider}: {match.url}")
+        for evidence in match.evidence:
+            print(f"    evidence: {evidence}")
         for source in match.found_on:
             print(f"    found on: {source}")
     if not result.matches:
@@ -52,12 +54,14 @@ def _print_result(result) -> None:
         print(f"  warning: response truncated at --max-bytes: {page}", file=sys.stderr)
     for error in result.errors:
         print(f"  warning: {error}", file=sys.stderr)
+    for warning in result.probe_warnings:
+        print(f"  warning: {warning}", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="findstorage",
-        description="Find cloud storage URLs in landing pages and HTTP redirects only.",
+        description="Find storage URLs in landing pages, redirects, and verified same-site storage hosts.",
     )
     parser.add_argument("inputs", nargs="+", help="HTTP(S) URL(s) or UTF-8 text file(s) with one URL per line")
     parser.add_argument("--headless", action="store_true", help="also inspect the rendered main page with Chromium")
@@ -66,6 +70,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-redirects", type=int, default=10, help="redirect hop limit (default: 10)")
     parser.add_argument("--max-bytes", type=int, default=5 * 1024 * 1024, help="body byte limit per page")
     parser.add_argument("--wait-ms", type=int, default=1500, help="render wait in milliseconds (default: 1500)")
+    parser.add_argument("--no-custom-domains", action="store_true", help="skip same-site storage host checks")
+    parser.add_argument("--max-hosts", type=int, default=100, help="same-site host probe limit (default: 100)")
+    parser.add_argument("--probe-timeout", type=float, default=5.0, help="seconds per host probe (default: 5)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -73,8 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.timeout <= 0 or args.max_redirects < 0 or args.max_bytes <= 0 or args.wait_ms < 0:
-        parser.error("--timeout and --max-bytes must be positive; redirects and wait must be nonnegative")
+    if (args.timeout <= 0 or args.max_redirects < 0 or args.max_bytes <= 0
+            or args.wait_ms < 0 or args.max_hosts < 0 or args.probe_timeout <= 0):
+        parser.error("timeouts and --max-bytes must be positive; redirects, wait and max-hosts must be nonnegative")
     try:
         targets = load_targets(args.inputs)
     except (ValueError, OSError, UnicodeError) as exc:
@@ -91,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
                 result = scan_site(
                     url, timeout=args.timeout, max_redirects=args.max_redirects,
                     max_bytes=args.max_bytes, renderer=renderer, wait_ms=args.wait_ms,
+                    custom_domains=not args.no_custom_domains,
+                    max_hosts=args.max_hosts, probe_timeout=args.probe_timeout,
                 )
                 results.append(result)
                 if not args.json:
