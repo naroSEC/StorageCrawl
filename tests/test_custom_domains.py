@@ -201,6 +201,51 @@ class ProbeTests(unittest.TestCase):
 
 
 class ScanIntegrationTests(unittest.TestCase):
+    def test_provider_owned_assets_yield_one_origin_per_host(self):
+        start = "https://example.com/"
+        redirected = "https://example.com/home"
+        pages = FetchResult(snapshots=[
+            PageSnapshot(
+                start,
+                302,
+                " ".join(
+                    f"https://bucket.s3.amazonaws.com/images/{index}.jpg"
+                    for index in range(15)
+                ),
+                redirect_to=redirected,
+            ),
+            PageSnapshot(
+                redirected,
+                200,
+                " ".join([
+                    "https://bucket.s3.amazonaws.com/images/banner.png",
+                    "https://storage.googleapis.com/first-bucket/a.png",
+                    "https://storage.googleapis.com/second-bucket/b.svg",
+                ]),
+            ),
+        ])
+
+        with patch("findstorage.scan.fetch_chain", return_value=pages):
+            result = scan_site(start, custom_domains=False)
+
+        self.assertEqual(
+            [(match.provider, match.url, match.found_on, match.evidence) for match in result.matches],
+            [
+                (
+                    "AWS S3",
+                    "https://bucket.s3.amazonaws.com",
+                    (start, redirected),
+                    (),
+                ),
+                (
+                    "Google Cloud Storage",
+                    "https://storage.googleapis.com",
+                    (redirected,),
+                    (),
+                ),
+            ],
+        )
+
     def test_https_is_preferred_when_http_url_appears_first(self):
         start = "https://mujikorea.co.kr/"
         assets = (
@@ -220,7 +265,10 @@ class ScanIntegrationTests(unittest.TestCase):
             result = scan_site(start)
 
         self.assertEqual(schemes, ["https"])
-        self.assertEqual({match.url for match in result.matches}, set(assets))
+        self.assertEqual(
+            [(match.provider, match.url, match.found_on, match.evidence) for match in result.matches],
+            [("AWS S3", "https://public.mujikorea.co.kr", (start,), ("storage header",))],
+        )
 
     def test_http_is_retried_when_https_is_inconclusive(self):
         start = "https://mujikorea.co.kr/"
@@ -241,7 +289,10 @@ class ScanIntegrationTests(unittest.TestCase):
             result = scan_site(start)
 
         self.assertEqual(schemes, ["https", "http"])
-        self.assertEqual({match.url for match in result.matches}, set(assets))
+        self.assertEqual(
+            [(match.provider, match.url, match.found_on, match.evidence) for match in result.matches],
+            [("AWS S3", "http://public.mujikorea.co.kr", (start,), ("storage header",))],
+        )
 
     def test_explicit_port_is_retained_for_probe(self):
         start = "https://mujikorea.co.kr/"
@@ -255,7 +306,10 @@ class ScanIntegrationTests(unittest.TestCase):
 
         probe.assert_called_once()
         self.assertEqual(probe.call_args.args[0], "public.mujikorea.co.kr:8443")
-        self.assertEqual([(match.provider, match.url) for match in result.matches], [("MinIO", asset)])
+        self.assertEqual(
+            [(match.provider, match.url) for match in result.matches],
+            [("MinIO", "https://public.mujikorea.co.kr:8443")],
+        )
 
     def test_custom_storage_host_only_in_redirect_location_is_reported(self):
         start = "https://mujikorea.co.kr/"
@@ -273,26 +327,29 @@ class ScanIntegrationTests(unittest.TestCase):
         probe.assert_called_once()
         self.assertEqual(
             [(match.provider, match.url) for match in result.matches],
-            [("AWS S3", asset)],
+            [("AWS S3", "https://public.mujikorea.co.kr")],
         )
         self.assertIn(start, result.matches[0].found_on)
 
-    def test_probes_each_same_root_host_once_and_returns_original_urls(self):
+    def test_many_assets_on_one_custom_host_yield_one_origin(self):
         start = "https://mujikorea.co.kr/"
         redirected = "https://mujikorea.co.kr/home"
+        assets = [
+            f'<img src="https://public.mujikorea.co.kr/assets/{index}.png">'
+            for index in range(30)
+        ]
         pages = FetchResult(snapshots=[
             PageSnapshot(
                 start, 302,
-                '<img src="https://public.mujikorea.co.kr/assets/a.png"> '
-                '<img src="https://public.mujikorea.co.kr/assets/b.png"> '
-                '<a href="https://blog.mujikorea.co.kr/article">blog</a> '
-                '<img src="https://public.mujikorea.co.kr.evil.test/file">lookalike</a>',
+                " ".join(assets[:20])
+                + ' <a href="https://blog.mujikorea.co.kr/article">blog</a> '
+                + '<img src="https://public.mujikorea.co.kr.evil.test/file">lookalike</a>',
                 redirect_to=redirected,
             ),
             PageSnapshot(
                 redirected, 200,
-                '<img src="https://public.mujikorea.co.kr/assets/a.png"> '
-                '<img src="https://cdn.other.co.kr/file">external</a>',
+                " ".join(assets[20:])
+                + ' <img src="https://cdn.other.co.kr/file">external</a>',
             ),
         ])
         calls = []
@@ -314,14 +371,14 @@ class ScanIntegrationTests(unittest.TestCase):
             "blog.mujikorea.co.kr": 1,
         }))
         self.assertEqual(
-            {(match.provider, match.url) for match in result.matches},
-            {
-                ("AWS S3", "https://public.mujikorea.co.kr/assets/a.png"),
-                ("AWS S3", "https://public.mujikorea.co.kr/assets/b.png"),
-            },
+            [(match.provider, match.url, match.found_on, match.evidence) for match in result.matches],
+            [(
+                "AWS S3",
+                "https://public.mujikorea.co.kr",
+                (start, redirected),
+                ("x-amz-request-id + x-amz-id-2",),
+            )],
         )
-        for match in result.matches:
-            self.assertIn(start, match.found_on)
 
 
 if __name__ == "__main__":

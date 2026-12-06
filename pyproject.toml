@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "findstorage"
-version = "0.3.0"
+version = "0.4.0"
 description = "Find cloud object storage URLs and verified same-site storage hosts"
 readme = "README.md"
 requires-python = ">=3.10"

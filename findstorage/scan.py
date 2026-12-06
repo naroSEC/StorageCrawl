@@ -30,6 +30,29 @@ class ScanResult:
     probe_warnings: list[str] = field(default_factory=list)
 
 
+@dataclass
+class _MatchAccumulator:
+    provider: str
+    url: str
+    canonical: bool = False
+    found_on: list[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+
+
+def _storage_origin(url: str) -> tuple[str, str]:
+    """Return a display origin and a host key, without any object path."""
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    netloc = f"[{host}]" if ":" in host else host
+    port = parsed.port
+    if port is not None and not (
+        (parsed.scheme == "https" and port == 443)
+        or (parsed.scheme == "http" and port == 80)
+    ):
+        netloc += f":{port}"
+    return f"{parsed.scheme}://{netloc}", netloc
+
+
 def scan_site(
     url: str,
     *,
@@ -60,8 +83,38 @@ def scan_site(
             result.errors.append(rendered.error)
 
     visits: set[tuple[str, int | None]] = set()
-    found: dict[tuple[str, str], list[str]] = {}
-    evidence_by_match: dict[tuple[str, str], tuple[str, ...]] = {}
+    found: dict[str, _MatchAccumulator] = {}
+
+    def add_match(
+        provider: str,
+        observed_url: str,
+        sources: tuple[str, ...] | list[str],
+        evidence: tuple[str, ...] = (),
+        *,
+        confirmed_scheme: bool = False,
+        canonical: bool = False,
+    ) -> None:
+        origin, host_key = _storage_origin(observed_url)
+        entry = found.get(host_key)
+        if entry is None:
+            entry = _MatchAccumulator(provider, origin, canonical)
+            found[host_key] = entry
+        elif canonical and not entry.canonical:
+            entry.provider = provider
+            entry.canonical = True
+            entry.evidence.clear()
+        if (confirmed_scheme and not entry.canonical) or (
+            origin.startswith("https://") and entry.url.startswith("http://")
+        ):
+            entry.url = origin
+        for source in sources:
+            if source not in entry.found_on:
+                entry.found_on.append(source)
+        if not entry.canonical or provider == entry.provider:
+            for marker in evidence:
+                if marker not in entry.evidence:
+                    entry.evidence.append(marker)
+
     candidate_hosts: dict[str, dict[str, list[str]]] = {}
     for snapshot in snapshots:
         visit = (snapshot.url, snapshot.status)
@@ -72,9 +125,7 @@ def scan_site(
             result.truncated_pages.append(snapshot.url)
         for source_text in (snapshot.text, snapshot.redirect_to or "", snapshot.url):
             for address in extract_storage_urls(source_text, snapshot.url):
-                sources = found.setdefault((address.provider, address.url), [])
-                if snapshot.url not in sources:
-                    sources.append(snapshot.url)
+                add_match(address.provider, address.url, (snapshot.url,), canonical=True)
 
         if custom_domains:
             candidate_sources = (
@@ -122,7 +173,8 @@ def scan_site(
                     "host": host,
                     "provider": probe.provider,
                     "evidence": list(probe.evidence),
-                    "checked_url": probe.checked_url,
+                    "checked_url": _storage_origin(probe.checked_url)[0]
+                    if probe.checked_url else None,
                     "error": probe.error,
                 })
                 if probe.error:
@@ -132,16 +184,19 @@ def scan_site(
                     break
             if confirmed is None:
                 continue
-            for candidate, sources in urls.items():
-                key = (confirmed.provider, candidate)
-                existing = found.setdefault(key, [])
-                for source in sources:
-                    if source not in existing:
-                        existing.append(source)
-                evidence_by_match[key] = confirmed.evidence
+            sources = list(dict.fromkeys(
+                source for source_list in urls.values() for source in source_list
+            ))
+            add_match(
+                confirmed.provider,
+                f"{scheme}://{host}",
+                sources,
+                confirmed.evidence,
+                confirmed_scheme=True,
+            )
 
     result.matches = [
-        Finding(provider, storage_url, tuple(sources), evidence_by_match.get((provider, storage_url), ()))
-        for (provider, storage_url), sources in sorted(found.items())
+        Finding(entry.provider, entry.url, tuple(entry.found_on), tuple(entry.evidence))
+        for entry in sorted(found.values(), key=lambda item: (item.provider, item.url))
     ]
     return result

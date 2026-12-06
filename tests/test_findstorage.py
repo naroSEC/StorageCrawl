@@ -181,7 +181,7 @@ class FetchTests(LocalSite):
             [
                 (
                     "AWS S3",
-                    "https://redirect-bucket.s3.amazonaws.com/object.txt",
+                    "https://redirect-bucket.s3.amazonaws.com",
                     (self.base_url + "/redirect-storage",),
                 )
             ],
@@ -244,7 +244,8 @@ class FetchTests(LocalSite):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         output = json.dumps(json.loads(completed.stdout))
-        self.assertIn("https://dynamic-bucket.s3.amazonaws.com/rendered.png", output)
+        self.assertIn("https://dynamic-bucket.s3.amazonaws.com", output)
+        self.assertNotIn("rendered.png", output)
         self.assertEqual(self.server.hits["/nested"], 0)
         self.assertGreaterEqual(self.server.hits["/dynamic"], 1)
 
@@ -265,7 +266,7 @@ class FetchTests(LocalSite):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         result = json.loads(completed.stdout)[0]
-        expected = "https://storage.googleapis.com/intermediate-bucket/only-there.png"
+        expected = "https://storage.googleapis.com"
         middle = self.base_url + "/js-middle"
         self.assertTrue(
             any(match["url"] == expected and middle in match["found_on"]
