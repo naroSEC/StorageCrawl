@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 from dataclasses import asdict
+import ipaddress
 import json
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -16,22 +18,72 @@ from .render import HeadlessSession
 from .scan import scan_site
 
 
+_FILE_EXTENSIONS = {".txt", ".csv", ".tsv", ".list"}
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE)
+
+
+def _plausible_host(host: str) -> bool:
+    host = host.rstrip(".")
+    if host.lower() == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    if "." not in host:
+        return False
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return False
+    return all(_HOST_LABEL.fullmatch(label) for label in ascii_host.split("."))
+
+
+def normalize_input_url(value: str) -> str:
+    """Accept a user URL with or without a scheme, defaulting to HTTPS."""
+    value = value.strip()
+    if not value:
+        raise ValueError("empty URL")
+    if value.startswith("//"):
+        candidate = "https:" + value
+        added_scheme = True
+    elif "://" in value:
+        candidate = value
+        added_scheme = False
+    else:
+        if "\\" in value or value.startswith(("/", ".")):
+            raise ValueError(f"not a valid URL: {value!r}")
+        authority = re.split(r"[/?#]", value, maxsplit=1)[0]
+        if Path(authority).suffix.lower() in _FILE_EXTENSIONS:
+            raise ValueError(f"file not found: {value!r}")
+        candidate = "https://" + value
+        added_scheme = True
+    normalized = validate_url(candidate)
+    parsed = urlsplit(normalized)
+    if added_scheme and (parsed.username or parsed.password or not _plausible_host(parsed.hostname or "")):
+        raise ValueError(f"not a valid URL: {value!r}")
+    return normalized
+
+
 def load_targets(inputs: list[str]) -> list[str]:
     """Read URL arguments and UTF-8 URL-list files, preserving first use."""
     targets: dict[str, None] = {}
     for item in inputs:
-        if urlsplit(item).scheme.lower() in ("http", "https"):
-            targets[validate_url(item)] = None
+        item = item.strip()
+        if "://" in item or item.startswith("//"):
+            targets[normalize_input_url(item)] = None
             continue
         path = Path(item)
         if not path.is_file():
-            raise ValueError(f"not an HTTP(S) URL or an existing file: {item!r}")
+            targets[normalize_input_url(item)] = None
+            continue
         for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
             url = line.strip()
             if not url or url.startswith("#"):
                 continue
             try:
-                targets[validate_url(url)] = None
+                targets[normalize_input_url(url)] = None
             except ValueError as exc:
                 raise ValueError(f"{path}:{number}: {exc}") from exc
     return list(targets)
@@ -63,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="findstorage",
         description="Find storage URLs in landing pages, redirects, and verified same-site storage hosts.",
     )
-    parser.add_argument("inputs", nargs="+", help="HTTP(S) URL(s) or UTF-8 text file(s) with one URL per line")
+    parser.add_argument("inputs", nargs="+", help="URL(s), with optional scheme, or UTF-8 URL-list file(s)")
     parser.add_argument("--headless", action="store_true", help="also inspect the rendered main page with Chromium")
     parser.add_argument("--json", action="store_true", help="write a JSON array with one result per input URL")
     parser.add_argument("--timeout", type=float, default=15.0, help="seconds per request (default: 15)")

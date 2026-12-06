@@ -11,7 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zlib
 
 
-DEFAULT_USER_AGENT = "FindStorage/0.2"
+DEFAULT_USER_AGENT = "FindStorage/0.3"
 
 
 @dataclass(frozen=True)

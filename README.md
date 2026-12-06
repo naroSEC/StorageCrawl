@@ -20,12 +20,12 @@ python -m playwright install chromium
 ## 사용
 
 ```sh
-python -m findstorage https://mujikorea.co.kr
+python -m findstorage mujikorea.co.kr
 python -m findstorage urls.txt --json
 python -m findstorage https://example.com --headless
 ```
 
-`urls.txt`에는 URL을 한 줄에 하나씩 적습니다. 빈 줄과 `#` 주석은 무시하며, 중복 입력은 한 번만 처리합니다. `--json`은 입력 URL별 결과를 JSON 배열로 출력합니다. `--no-custom-domains`로 하위 호스트 확인을 끌 수 있습니다. 전체 옵션은 `python -m findstorage --help`에서 확인하세요.
+`urls.txt`에는 URL을 한 줄에 하나씩 적습니다. 직접 입력과 목록 파일 모두 스킴을 생략하면 `https://`를 자동으로 붙입니다. 명시한 `http://`는 그대로 사용합니다. 빈 줄과 `#` 주석은 무시하며, 중복 입력은 한 번만 처리합니다. `--json`은 입력 URL별 결과를 JSON 배열로 출력합니다. `--no-custom-domains`로 하위 호스트 확인을 끌 수 있습니다. 전체 옵션은 `python -m findstorage --help`에서 확인하세요.
 
 ## 지원 서비스 (37개)
 
