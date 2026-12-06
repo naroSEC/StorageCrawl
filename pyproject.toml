@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "findstorage"
+version = "0.1.0"
+description = "Find cloud object storage URLs in landing pages and redirect responses"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+headless = ["playwright>=1.40"]
+
+[project.scripts]
+findstorage = "findstorage.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["findstorage*"]

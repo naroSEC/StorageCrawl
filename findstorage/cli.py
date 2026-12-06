@@ -1,0 +1,104 @@
+"""Command line interface for FindStorage."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import nullcontext
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+
+from . import __version__
+from .fetch import validate_url
+from .render import HeadlessSession
+from .scan import scan_site
+
+
+def load_targets(inputs: list[str]) -> list[str]:
+    """Read URL arguments and UTF-8 URL-list files, preserving first use."""
+    targets: dict[str, None] = {}
+    for item in inputs:
+        if urlsplit(item).scheme.lower() in ("http", "https"):
+            targets[validate_url(item)] = None
+            continue
+        path = Path(item)
+        if not path.is_file():
+            raise ValueError(f"not an HTTP(S) URL or an existing file: {item!r}")
+        for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+            url = line.strip()
+            if not url or url.startswith("#"):
+                continue
+            try:
+                targets[validate_url(url)] = None
+            except ValueError as exc:
+                raise ValueError(f"{path}:{number}: {exc}") from exc
+    return list(targets)
+
+
+def _print_result(result) -> None:
+    print(result.input_url)
+    for visit in result.visited:
+        status = visit["status"] if visit["status"] is not None else "DOM"
+        print(f"  visited [{status}] {visit['url']}")
+    for match in result.matches:
+        print(f"  {match.provider}: {match.url}")
+        for source in match.found_on:
+            print(f"    found on: {source}")
+    if not result.matches:
+        print("  no storage addresses found")
+    for page in result.truncated_pages:
+        print(f"  warning: response truncated at --max-bytes: {page}", file=sys.stderr)
+    for error in result.errors:
+        print(f"  warning: {error}", file=sys.stderr)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="findstorage",
+        description="Find cloud storage URLs in landing pages and HTTP redirects only.",
+    )
+    parser.add_argument("inputs", nargs="+", help="HTTP(S) URL(s) or UTF-8 text file(s) with one URL per line")
+    parser.add_argument("--headless", action="store_true", help="also inspect the rendered main page with Chromium")
+    parser.add_argument("--json", action="store_true", help="write a JSON array with one result per input URL")
+    parser.add_argument("--timeout", type=float, default=15.0, help="seconds per request (default: 15)")
+    parser.add_argument("--max-redirects", type=int, default=10, help="redirect hop limit (default: 10)")
+    parser.add_argument("--max-bytes", type=int, default=5 * 1024 * 1024, help="body byte limit per page")
+    parser.add_argument("--wait-ms", type=int, default=1500, help="render wait in milliseconds (default: 1500)")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.timeout <= 0 or args.max_redirects < 0 or args.max_bytes <= 0 or args.wait_ms < 0:
+        parser.error("--timeout and --max-bytes must be positive; redirects and wait must be nonnegative")
+    try:
+        targets = load_targets(args.inputs)
+    except (ValueError, OSError, UnicodeError) as exc:
+        parser.error(str(exc))
+    if not targets:
+        parser.error("no URLs found in inputs")
+
+    failed = False
+    results = []
+    try:
+        session = HeadlessSession() if args.headless else nullcontext(None)
+        with session as renderer:
+            for url in targets:
+                result = scan_site(
+                    url, timeout=args.timeout, max_redirects=args.max_redirects,
+                    max_bytes=args.max_bytes, renderer=renderer, wait_ms=args.wait_ms,
+                )
+                results.append(result)
+                if not args.json:
+                    _print_result(result)
+                failed |= bool(result.errors)
+    except RuntimeError as exc:
+        print(f"findstorage: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps([asdict(result) for result in results], ensure_ascii=False, indent=2))
+    return 1 if failed else 0
