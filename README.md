@@ -20,7 +20,7 @@ python -m playwright install chromium
 ## 사용
 
 ```sh
-python -m findstorage mujikorea.co.kr
+python -m findstorage example.com
 python -m findstorage urls.txt --json
 python -m findstorage https://example.com --headless
 ```
@@ -57,4 +57,4 @@ python -m findstorage https://example.com --headless
 
 - 페이지 수집은 메인 문서와 HTTP 리다이렉트 응답으로 제한합니다. 링크를 따라가거나 외부 JS 파일을 수집하지 않습니다. `--headless`는 렌더링에 필요한 리소스를 불러오고 메인 프레임 DOM을 검사합니다.
 - 사용자 지정 도메인은 같은 등록 도메인의 공개 IP 호스트만 확인합니다. 스토리지 응답 헤더 등 판정 근거가 없으면 결과에 포함하지 않습니다.
-- 결과는 호스트마다 한 번, `https://public.mujikorea.co.kr`처럼 출처 주소만 출력합니다. 객체 경로는 표시하지 않습니다. CDN이 스토리지 응답 정보를 완전히 가리면 탐지하지 못할 수 있습니다.
+- 결과는 호스트마다 한 번, `https://public.example.com`처럼 출처 주소만 출력합니다. 객체 경로는 표시하지 않습니다. CDN이 스토리지 응답 정보를 완전히 가리면 탐지하지 못할 수 있습니다.
